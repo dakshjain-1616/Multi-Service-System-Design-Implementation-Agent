@@ -9,7 +9,12 @@ from typing import Any
 from anthropic import AsyncAnthropic
 
 
-_MODEL = os.environ.get("MODEL_NAME", "claude-sonnet-4-20250514")
+def _model() -> str:
+    if name := os.environ.get("MODEL_NAME"):
+        return name
+    if os.getenv("OPENROUTER_API_KEY"):
+        return "anthropic/claude-sonnet-4-5"
+    return "claude-sonnet-4-20250514"
 
 
 def _api_key() -> str:
@@ -83,7 +88,7 @@ async def generate_design(product_idea: str) -> dict[str, Any]:
 
     try:
         response = await client.messages.create(
-            model=_MODEL,
+            model=_model(),
             max_tokens=4096,
             temperature=0.3,
             system=SYSTEM_PROMPT,
@@ -96,6 +101,13 @@ async def generate_design(product_idea: str) -> dict[str, Any]:
         )
 
         content = next((b.text for b in response.content if b.type == "text"), "") if response.content else ""
+
+        if not content:
+            stop_reason = getattr(response, "stop_reason", "unknown")
+            raise ValueError(
+                f"Claude returned no text content (stop_reason={stop_reason!r}). "
+                "The model may have hit max_tokens or returned only non-text blocks."
+            )
 
         # Strip markdown fences if present
         content = content.strip()

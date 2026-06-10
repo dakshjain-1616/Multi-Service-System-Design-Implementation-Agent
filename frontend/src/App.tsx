@@ -39,9 +39,14 @@ export default function App() {
     try {
       await approveOrRegenDesign(projectId, 'approve');
       setDesignApproved(true);
-      // Auto-trigger code generation
-      await generateCode(projectId);
+      // Transition to 'generating' BEFORE triggering code generation
+      // so ProgressStream mounts and subscribes to SSE before events are emitted
       setPageState('generating');
+      // Fire-and-forget: do not await, the SSE stream delivers progress
+      generateCode(projectId).catch((err) => {
+        setError(err instanceof Error ? err.message : 'Code generation failed');
+        setPageState('review');
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to approve design');
     } finally {

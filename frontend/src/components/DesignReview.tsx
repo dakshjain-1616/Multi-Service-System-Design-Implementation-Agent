@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { SystemDesign } from '../types';
 
 interface DesignReviewProps {
@@ -63,6 +63,10 @@ export default function DesignReview({
   loading = false,
 }: DesignReviewProps) {
   const [editedDesign, setEditedDesign] = useState<SystemDesign>(() => JSON.parse(JSON.stringify(design)));
+
+  useEffect(() => {
+    setEditedDesign(JSON.parse(JSON.stringify(design)));
+  }, [design]);
 
   const handleFieldChange = (field: keyof SystemDesign, value: string) => {
     setEditedDesign((prev) => ({ ...prev, [field]: value }));
@@ -233,9 +237,12 @@ export default function DesignReview({
                 className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
                 value={item}
                 onChange={(e) => {
-                  const newSecurity = [...editedDesign.security];
-                  newSecurity[idx] = e.target.value;
-                  setEditedDesign((prev) => ({ ...prev, security: newSecurity }));
+                  const value = e.target.value;
+                  setEditedDesign((prev) => {
+                    const newSecurity = [...prev.security];
+                    newSecurity[idx] = value;
+                    return { ...prev, security: newSecurity };
+                  });
                 }}
               />
             </li>

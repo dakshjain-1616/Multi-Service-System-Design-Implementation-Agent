@@ -36,7 +36,8 @@ function buildFileTree(files: GeneratedFile[]): TreeNode[] {
           existing = { name: part, type: 'folder', children: [] };
           currentLevel.push(existing);
         }
-        currentLevel = existing.children!;
+        existing.children ??= [];
+        currentLevel = existing.children;
       }
     }
   }
@@ -168,25 +169,32 @@ export default function ProjectExplorer({ projectId }: ProjectExplorerProps) {
   };
 
   const handleDownloadAll = async () => {
-    // Build a text-based archive listing
-    let content = '';
-    for (const file of files) {
-      content += `\n${'='.repeat(60)}\n`;
-      content += `FILE: ${file.file_path}\n`;
-      content += `${'='.repeat(60)}\n`;
-      content += file.content;
-      content += '\n';
-    }
+    let url: string | null = null;
+    try {
+      let content = '';
+      for (const file of files) {
+        content += `\n${'='.repeat(60)}\n`;
+        content += `FILE: ${file.file_path}\n`;
+        content += `${'='.repeat(60)}\n`;
+        content += file.content;
+        content += '\n';
+      }
 
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `project-${projectId}-files.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+      const blob = new Blob([content], { type: 'text/plain' });
+      url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `project-${projectId}-files.txt`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download files');
+    } finally {
+      if (url) {
+        URL.revokeObjectURL(url);
+      }
+    }
   };
 
   if (loading) {

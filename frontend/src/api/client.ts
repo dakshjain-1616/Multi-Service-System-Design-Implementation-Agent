@@ -10,8 +10,17 @@ async function handleResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;
     try {
-      const errBody: ApiError = await response.json();
-      detail = errBody.detail || detail;
+      const errBody = await response.json() as { detail?: unknown };
+      if (typeof errBody.detail === 'string') {
+        detail = errBody.detail || detail;
+      } else if (Array.isArray(errBody.detail)) {
+        // FastAPI validation errors: detail is an array of {loc, msg, type}
+        detail = errBody.detail
+          .map((e: { loc?: unknown[]; msg?: string }) =>
+            e.loc ? `${(e.loc as unknown[]).join('.')}: ${e.msg ?? ''}` : (e.msg ?? String(e))
+          )
+          .join('; ');
+      }
     } catch {
       // ignore parse error
     }

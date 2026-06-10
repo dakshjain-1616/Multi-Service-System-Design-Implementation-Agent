@@ -4,13 +4,18 @@ Takes a service specification and generates full code scaffold."""
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from anthropic import AsyncAnthropic
 
 
-_MODEL = os.environ.get("MODEL_NAME", "claude-sonnet-4-20250514")
+def _model() -> str:
+    if name := os.environ.get("MODEL_NAME"):
+        return name
+    if os.getenv("OPENROUTER_API_KEY"):
+        return "anthropic/claude-sonnet-4-5"
+    return "claude-sonnet-4-20250514"
 
 
 def _api_key() -> str:
@@ -52,7 +57,7 @@ async def generate_service_impl(
     service_name: str,
     service_def: dict[str, Any],
     full_design: dict[str, Any],
-    on_progress: Callable[[str], None] | None = None,
+    on_progress: Callable[[str], Awaitable[None]] | None = None,
 ) -> list[dict[str, str]]:
     """Generate implementation files for a service using Claude.
 
@@ -100,7 +105,7 @@ Make it production-ready with proper error handling, logging, and documentation.
 
     try:
         response = await client.messages.create(
-            model=_MODEL,
+            model=_model(),
             max_tokens=8192,
             temperature=0.2,
             system=SYSTEM_PROMPT,
@@ -108,6 +113,13 @@ Make it production-ready with proper error handling, logging, and documentation.
         )
 
         content = next((b.text for b in response.content if b.type == "text"), "") if response.content else ""
+
+        if not content:
+            stop_reason = getattr(response, "stop_reason", "unknown")
+            raise ValueError(
+                f"Claude returned no text content (stop_reason={stop_reason!r}). "
+                "The model may have hit max_tokens or returned only non-text blocks."
+            )
 
         # Strip markdown fences if present
         content = content.strip()

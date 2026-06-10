@@ -72,5 +72,5 @@ export interface StatusMessage {
 }
 
 export interface ApiError {
-  detail: string;
+  detail: string | Array<{ loc: string[]; msg: string; type: string }>;
 }

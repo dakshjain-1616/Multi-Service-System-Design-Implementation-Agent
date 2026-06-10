@@ -16,6 +16,13 @@ export default function ProgressStream({ projectId, onComplete }: ProgressStream
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
+  // Keep a ref to the latest onComplete so the effect never needs to re-run
+  // when the callback identity changes (avoids tearing down the EventSource mid-stream).
+  const onCompleteRef = useRef(onComplete);
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  });
+
   useEffect(() => {
     const eventSource = new EventSource(`/api/stream/${projectId}`);
 
@@ -50,10 +57,13 @@ export default function ProgressStream({ projectId, onComplete }: ProgressStream
       }
       setStreaming(false);
       eventSource.close();
-      onComplete?.();
+      onCompleteRef.current?.();
     });
 
+    let namedErrorHandled = false;
+
     eventSource.addEventListener('error', (e) => {
+      namedErrorHandled = true;
       let msg = 'An error occurred';
       try {
         const data = JSON.parse((e as MessageEvent).data);
@@ -68,6 +78,7 @@ export default function ProgressStream({ projectId, onComplete }: ProgressStream
     });
 
     eventSource.onerror = () => {
+      if (namedErrorHandled) return;
       setError('Connection lost');
       setStreaming(false);
       eventSource.close();
@@ -76,7 +87,7 @@ export default function ProgressStream({ projectId, onComplete }: ProgressStream
     return () => {
       eventSource.close();
     };
-  }, [projectId, onComplete]);
+  }, [projectId]);
 
   // Auto-scroll to bottom
   useEffect(() => {

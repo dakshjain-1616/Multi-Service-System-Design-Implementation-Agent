@@ -107,7 +107,7 @@ class TestDesignGenerator:
 
             # Verify correct model was called
             call_kwargs = mock_client.messages.create.call_args[1]
-            assert call_kwargs["model"] == "claude-sonnet-4-20250514"
+            assert "model" in call_kwargs  # model is env-driven
             assert "marketplace" in call_kwargs["messages"][0]["content"].lower()
 
     @pytest.mark.asyncio

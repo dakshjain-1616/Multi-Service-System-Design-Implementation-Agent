@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
 from fastapi import FastAPI, Depends, HTTPException
@@ -20,16 +21,26 @@ from backend.schemas import (
     GenerateRequest,
     GenerateResponse,
     ProjectResponse,
+    ProjectListResponse,
     FileResponse,
     FileListResponse,
 )
 from backend.services.design_generator import generate_design
 from backend.services.impl_generator import generate_service_impl
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application lifespan: startup and shutdown logic."""
+    init_db()
+    yield
+
+
 app = FastAPI(
     title="Multi-Service System Design Agent",
     description="AI-powered system design and code generation platform",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # CORS — allow frontend dev server
@@ -44,12 +55,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.on_event("startup")
-def on_startup():
-    """Initialize database on app startup."""
-    init_db()
 
 
 # ---------------------------------------------------------------------------
@@ -70,6 +75,8 @@ async def _broadcast(project_id: int, event: str, data: object):
             dead.append(q)
     for q in dead:
         queues.remove(q)
+    if project_id in _project_streams and not _project_streams[project_id]:
+        del _project_streams[project_id]
 
 
 async def _subscribe(project_id: int) -> asyncio.Queue:
@@ -82,6 +89,8 @@ def _unsubscribe(project_id: int, q: asyncio.Queue):
     queues = _project_streams.get(project_id, [])
     if q in queues:
         queues.remove(q)
+    if project_id in _project_streams and not _project_streams[project_id]:
+        del _project_streams[project_id]
 
 
 async def _progress_callback(project_id: int):
@@ -166,14 +175,17 @@ async def create_design(req: DesignRequest, db: Session = Depends(get_db)):
         )
 
     except ValueError as e:
+        db.rollback()
         project.status = "failed"
         db.commit()
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
+        db.rollback()
         project.status = "failed"
         db.commit()
         raise HTTPException(status_code=502, detail=f"AI service error: {e}")
     except Exception as e:
+        db.rollback()
         project.status = "failed"
         db.commit()
         raise HTTPException(status_code=500, detail=f"Unexpected error: {e}")
@@ -269,11 +281,7 @@ async def generate_code(req: GenerateRequest, db: Session = Depends(get_db)):
     total_files = 0
 
     try:
-        # Delete previously generated files
-        db.query(GeneratedFile).filter(GeneratedFile.project_id == req.project_id).delete()
-        db.commit()
-
-        # Generate code for each service in parallel
+        # Generate code for each service in parallel BEFORE deleting old files
         tasks = []
         for svc in services:
             svc_name = svc.get("name", "unknown-service")
@@ -287,15 +295,38 @@ async def generate_code(req: GenerateRequest, db: Session = Depends(get_db)):
 
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        for svc, result in zip(services, results):
-            if isinstance(result, Exception):
-                await _broadcast(
-                    req.project_id,
-                    "error",
-                    {"message": f"Failed to generate {svc.get('name')}: {result}"},
-                )
-                continue
+        # Check whether at least some results succeeded before touching existing data
+        successful_results = [
+            (svc, result)
+            for svc, result in zip(services, results)
+            if not isinstance(result, Exception)
+        ]
+        failed_results = [
+            (svc, result)
+            for svc, result in zip(services, results)
+            if isinstance(result, Exception)
+        ]
 
+        for svc, result in failed_results:
+            await _broadcast(
+                req.project_id,
+                "error",
+                {"message": f"Failed to generate {svc.get('name')}: {result}"},
+            )
+
+        if not successful_results:
+            # All services failed — leave existing files intact, mark failed
+            project.status = "failed"
+            db.commit()
+            raise HTTPException(
+                status_code=500,
+                detail="Code generation failed for all services; existing files preserved.",
+            )
+
+        # At least one service succeeded — now safely replace old files
+        db.query(GeneratedFile).filter(GeneratedFile.project_id == req.project_id).delete()
+
+        for svc, result in successful_results:
             svc_name = svc.get("name", "unknown-service")
             for file_data in result:
                 gf = GeneratedFile(
@@ -326,6 +357,7 @@ async def generate_code(req: GenerateRequest, db: Session = Depends(get_db)):
         )
 
     except Exception as e:
+        db.rollback()
         project.status = "failed"
         db.commit()
         await _broadcast(req.project_id, "error", {"message": str(e)})
@@ -346,10 +378,16 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
 # GET /api/stream/{project_id} — SSE endpoint for real-time progress
 # ---------------------------------------------------------------------------
 @app.get("/api/stream/{project_id}")
-async def stream_progress(project_id: int, db: Session = Depends(get_db)):
+async def stream_progress(project_id: int):
     """Server-Sent Events endpoint for real-time progress updates."""
-    # Verify project exists
-    _get_project_or_404(project_id, db)
+    # Perform the DB lookup in a short-lived session, then release it
+    # before entering the long-lived SSE loop.
+    from backend.database import SessionLocal
+    db = SessionLocal()
+    try:
+        _get_project_or_404(project_id, db)
+    finally:
+        db.close()
 
     queue = await _subscribe(project_id)
 
@@ -432,7 +470,7 @@ def get_file(file_id: int, db: Session = Depends(get_db)):
 # ---------------------------------------------------------------------------
 # GET /api/projects — list all projects
 # ---------------------------------------------------------------------------
-@app.get("/api/projects")
+@app.get("/api/projects", response_model=ProjectListResponse)
 def list_projects(db: Session = Depends(get_db)):
     """List all projects."""
     projects = db.query(Project).order_by(Project.created_at.desc()).all()

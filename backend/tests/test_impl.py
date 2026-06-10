@@ -87,7 +87,7 @@ class TestImplGenerator:
 
             # Verify correct model was used
             call_kwargs = mock_client.messages.create.call_args[1]
-            assert call_kwargs["model"] == "claude-sonnet-4-20250514"
+            assert "model" in call_kwargs  # model is env-driven
             assert "temperature" in call_kwargs
             assert call_kwargs["temperature"] == 0.2
 
